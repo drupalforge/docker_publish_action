@@ -57,6 +57,13 @@ runs:
       with:
         path: app
 
+    - name: Check out Dockerfile
+      uses: actions/checkout@v4
+      with:
+        repository: drupalforge/docker_publish_action
+        ref: develop
+        path: docker_publish_action
+
     - name: Resolve registry
       id: registry
       run: |

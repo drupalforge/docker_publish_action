@@ -197,7 +197,7 @@ jobs:
     steps:
       - name: Publish image
         id: publish
-        uses: drupalforge/docker_publish_action@main
+        uses: drupalforge/docker_publish_action@develop
         env:
           NETWORK: ${{ job.services.mysql.network }}
         with:
@@ -253,7 +253,7 @@ jobs:
         run: |
           echo "images=$(jq -s 'add' ./artifacts/* | jq -c .)" >> "$GITHUB_OUTPUT"
 
-      - uses: drupalforge/docker_publish_action/manifest@main
+      - uses: drupalforge/docker_publish_action/manifest@develop
         with:
           dockerhub_username: ${{ needs.determine-registry.outputs.use_dockerhub == 'true' && inputs.dockerhub_username || null }}
           dockerhub_token: ${{ needs.determine-registry.outputs.use_dockerhub == 'true' && secrets.dockerhub_token || null }}
