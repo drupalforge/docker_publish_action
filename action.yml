@@ -250,29 +250,58 @@ runs:
         INIT_ENV: ${{ inputs.init_env }}
         SCRIPTS_PATH: ${{ github.action_path }}/scripts
       run: |
-        INIT_ENV_FILE="$(mktemp)"
-        trap 'rm -f -- "$INIT_ENV_FILE"' EXIT
-        chmod 600 "$INIT_ENV_FILE"
-        if [ -n "$INIT_ENV" ]; then
-          if ! NORMALIZED_INIT_ENV=$(printf '%s' "$INIT_ENV" | jq -ces -L "$SCRIPTS_PATH" '
-            include "init-env"; normalize_init_env
-          ' 2>/dev/null); then
-            echo "::error::init_env must be a JSON object with valid environment variable names and string values without NUL. Values containing CR or LF must themselves be valid JSON."
+        validate_init_env() {
+          NORMALIZED_INIT_ENV='{}'
+          if [ -z "$INIT_ENV" ]; then
+            return
+          fi
+
+          if ! printf '%s' "$INIT_ENV" | jq -es . >/dev/null 2>&1; then
+            echo "::error::init_env must be valid JSON."
             exit 1
           fi
-          printf '%s\n%s\n' "$INIT_ENV" "$NORMALIZED_INIT_ENV" | jq -r '
+
+          local validated_init_env
+          if ! validated_init_env=$(printf '%s' "$INIT_ENV" | jq -ces -L "$SCRIPTS_PATH" '
+            include "init-env"; validate_init_env
+          ' 2>/dev/null); then
+            echo "::error::Unable to validate init_env."
+            exit 1
+          fi
+
+          if [ "$(printf '%s' "$validated_init_env" | jq -r '.ok')" != true ]; then
+            echo "::error::Invalid init_env: $(printf '%s' "$validated_init_env" | jq -r '.error')"
+            exit 1
+          fi
+
+          NORMALIZED_INIT_ENV=$(printf '%s' "$validated_init_env" | jq -c '.value')
+        }
+
+        mask_init_env_values() {
+          [ -z "$INIT_ENV" ] && return
+          printf '%s\n' "$NORMALIZED_INIT_ENV" | jq -r '
             .[] | select(length > 0) | "::add-mask::" +
               (gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A"))
           '
-          printf '%s' "$NORMALIZED_INIT_ENV" | jq -r 'to_entries[] | "\(.key)=\(.value)"' > "$INIT_ENV_FILE"
-        fi
+        }
 
-        LEGACY_ENV_ARGS=()
-        for key in DP_AI_VIRTUAL_KEY COMPOSER_AUTH; do
-          if [ -z "$INIT_ENV" ] || ! printf '%s' "$INIT_ENV" | jq -e --arg key "$key" 'has($key)' >/dev/null; then
-            LEGACY_ENV_ARGS+=(-e "$key")
-          fi
-        done
+        select_legacy_env_fallbacks() {
+          LEGACY_ENV_ARGS=()
+          local key
+          for key in DP_AI_VIRTUAL_KEY COMPOSER_AUTH; do
+            if [ -z "$INIT_ENV" ] || ! printf '%s' "$INIT_ENV" | jq -e --arg key "$key" 'has($key)' >/dev/null; then
+              LEGACY_ENV_ARGS+=(-e "$key")
+            fi
+          done
+        }
+
+        if ! command -v jq >/dev/null; then
+          echo "::error::jq is required to validate init_env."
+          exit 1
+        fi
+        validate_init_env
+        mask_init_env_values
+        select_legacy_env_fallbacks
 
         TRANSIENT_ENV_FILE="$(mktemp)"
         cat <<'EOF' > "$TRANSIENT_ENV_FILE"
@@ -322,10 +351,14 @@ runs:
           env | grep -E "^(PHP_|XDEBUG_|SYMFONY_|DRUPAL_)"
         '
         echo "INSTALL DRUPAL"
-        docker exec --env-file "$TRANSIENT_ENV_FILE" \
-          --env-file "$INIT_ENV_FILE" \
+        {
+          printf '%s' "$NORMALIZED_INIT_ENV" | jq -r -L "$SCRIPTS_PATH" '
+            include "init-env"; init_env_exports
+          '
+          printf '%s\n' 'exec "$APP_ROOT/.devpanel/init.sh"'
+        } | docker exec -i --env-file "$TRANSIENT_ENV_FILE" \
           "${LEGACY_ENV_ARGS[@]}" \
-          "$WEBSERVER" sh -c '$APP_ROOT/.devpanel/init.sh'
+          "$WEBSERVER" sh -s
       shell: bash
 
     - name: Hash current files
