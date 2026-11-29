@@ -289,7 +289,7 @@ runs:
           LEGACY_ENV_ARGS=()
           local key
           for key in DP_AI_VIRTUAL_KEY COMPOSER_AUTH; do
-            if [ -z "$INIT_ENV" ] || ! printf '%s' "$INIT_ENV" | jq -e --arg key "$key" 'has($key)' >/dev/null; then
+            if ! printf '%s' "$NORMALIZED_INIT_ENV" | jq -e --arg key "$key" 'has($key)' >/dev/null; then
               LEGACY_ENV_ARGS+=(-e "$key")
             fi
           done

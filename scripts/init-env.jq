@@ -1,6 +1,9 @@
 def validate_env_entry:
-  if (.key | test("^[A-Za-z_][A-Za-z0-9_]*\\z") | not)
-    or (.value | type != "string") then
+  if (.key | test("^[A-Za-z_][A-Za-z0-9_]*\\z") | not) then
+    error("Invalid environment entry")
+  elif .value == null then
+    empty
+  elif (.value | type != "string") then
     error("Invalid environment entry")
   elif (.value | contains("\u0000")) then
     error("NUL cannot be passed in an environment variable")

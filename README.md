@@ -122,7 +122,7 @@ jobs:
         }
 ```
 
-Apply `toJSON` to each secret value, without adding quotes around the expression. This safely escapes quotes, backslashes, and other JSON characters, including those in a single-line Composer auth JSON secret. Include only the secrets needed for initialization; do not pass `toJSON(secrets)`, which would forward unrelated credentials. A missing secret evaluates to an empty string, so omit its entry if you want to use a legacy fallback instead.
+Apply `toJSON` to each secret value, without adding quotes around the expression. This safely escapes quotes, backslashes, and other JSON characters, including those in a single-line Composer auth JSON secret. Include only the secrets needed for initialization; do not pass `toJSON(secrets)`, which would forward unrelated credentials. An unavailable secret can produce `null` through `toJSON`; null entries are treated as unset and retain the legacy fallback. Explicit empty strings still override the fallback.
 
 For standalone composite action usage, pass it as an input instead:
 
@@ -138,11 +138,11 @@ For standalone composite action usage, pass it as an input instead:
 
 An existing combined JSON secret is still supported via `init_env: ${{ secrets.INIT_ENV }}`. Pass it directly, without `toJSON`, to avoid encoding the entire object as a JSON string.
 
-Omitting `init_env`, an empty input, and `{}` all add no variables. Otherwise, the input must be a single JSON object with string values and variable names matching `[A-Za-z_][A-Za-z0-9_]*`. Empty strings and multiline values are allowed and preserved. JSON permits NUL characters when escaped as `\u0000`, but Unix environment variables cannot contain NUL, so those values are rejected. Invalid input reports the validation category without printing its contents.
+Omitting `init_env`, an empty input, and `{}` all add no variables. Otherwise, the input must be a single JSON object with string values (or null for unset variables) and variable names matching `[A-Za-z_][A-Za-z0-9_]*`. Empty strings and multiline values are allowed and preserved. JSON permits NUL characters when escaped as `\u0000`, but Unix environment variables cannot contain NUL, so those values are rejected. Invalid input reports the validation category without printing its contents.
 
 Values are masked in subsequent workflow logs. They are passed over standard input to the `docker exec` process running `.devpanel/init.sh`, not to Docker builds, container startup, later dump commands, or the published image's environment. Caller variables override the default database variables for initialization.
 
-The `dp_ai_virtual_key` and `composer_auth` workflow secrets and action inputs are deprecated but retained for compatibility. Reference the existing individual secrets in `init_env` under `DP_AI_VIRTUAL_KEY` and `COMPOSER_AUTH`, respectively. Each key present in `init_env` takes precedence over its legacy input, including when its value is an empty string. If a key is absent, its legacy input remains the fallback. For example:
+The `dp_ai_virtual_key` and `composer_auth` workflow secrets and action inputs are deprecated but retained for compatibility. Reference the existing individual secrets in `init_env` under `DP_AI_VIRTUAL_KEY` and `COMPOSER_AUTH`, respectively. Each non-null key present in `init_env` takes precedence over its legacy input, including when its value is an empty string. If a key is absent or null, its legacy input remains the fallback. For example:
 
 ```yaml
 secrets:
