@@ -138,7 +138,7 @@ For standalone composite action usage, pass it as an input instead:
 
 An existing combined JSON secret is still supported via `init_env: ${{ secrets.INIT_ENV }}`. Pass it directly, without `toJSON`, to avoid encoding the entire object as a JSON string.
 
-Omitting `init_env`, an empty input, and `{}` all add no variables. Otherwise, the input must be a single JSON object with string values and variable names matching `[A-Za-z_][A-Za-z0-9_]*`. Empty strings and multiline values are allowed and preserved; NUL characters are rejected. Invalid input reports the validation category without printing its contents.
+Omitting `init_env`, an empty input, and `{}` all add no variables. Otherwise, the input must be a single JSON object with string values and variable names matching `[A-Za-z_][A-Za-z0-9_]*`. Empty strings and multiline values are allowed and preserved. JSON permits NUL characters when escaped as `\u0000`, but Unix environment variables cannot contain NUL, so those values are rejected. Invalid input reports the validation category without printing its contents.
 
 Values are masked in subsequent workflow logs. They are passed over standard input to the `docker exec` process running `.devpanel/init.sh`, not to Docker builds, container startup, later dump commands, or the published image's environment. Caller variables override the default database variables for initialization.
 
