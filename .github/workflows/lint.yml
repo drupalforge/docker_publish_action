@@ -1,3 +1,4 @@
+---
 name: Lint
 
 on:
@@ -13,6 +14,24 @@ permissions:
   contents: read
 
 jobs:
+  lint-actionlint:
+    name: Lint GitHub Actions workflows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Install actionlint
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash) 1.7.12
+        shell: bash
+      - name: Run actionlint
+        run: ./actionlint
+      - name: Test build strategy
+        run: jq -en -L scripts -f tests/build-strategy.jq
+      - name: Test initialization environment
+        run: jq -en -L scripts -f tests/init-env.jq
+      - name: Test initialization environment transport
+        run: python3 tests/init-env.py
+
   lint-dockerfile:
     name: Lint Dockerfile
     runs-on: ubuntu-latest

@@ -74,6 +74,8 @@ runs:
 
     - name: Copy app root from first-arch image and push
       id: push_image
+      env:
+        SOURCE_REPO: ${{ github.server_url }}/${{ github.repository }}
       run: |
         set -euo pipefail
         FIRST_ARCH_IMAGE="${{ inputs.first_arch_image }}"
@@ -109,7 +111,7 @@ runs:
         ARCH_SAFE="${ARCH_SAFE//\//_}"
         ARCH_TAG="$IMAGE_REPO:${{ inputs.ref_name }}-${ARCH_SAFE}"
 
-        docker commit "$WEBSERVER" "$ARCH_TAG"
+        docker commit --change "LABEL org.opencontainers.image.source=$SOURCE_REPO" "$WEBSERVER" "$ARCH_TAG"
         docker stop "$WEBSERVER"
         docker push "$ARCH_TAG"
         IMAGE=$(docker inspect --format='{{index .RepoDigests 0}}' "$ARCH_TAG")
