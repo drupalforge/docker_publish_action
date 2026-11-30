@@ -223,7 +223,7 @@ jobs:
           FIRST_PLATFORM='${{ needs.determine-platforms.outputs.first_platform }}'
           PLATFORM_SAFE="${FIRST_PLATFORM//\//_}"
           printf '{ "%s": "%s" }\n' "$FIRST_PLATFORM" '${{ steps.publish.outputs.image }}' > "${PLATFORM_SAFE}-image_id.json"
-          echo "platform_safe=$PLATFORM_SAFE" >> $GITHUB_OUTPUT
+          echo "platform_safe=$PLATFORM_SAFE" >> "$GITHUB_OUTPUT"
         shell: bash
 
       - name: Upload artifact with image ID
@@ -282,7 +282,7 @@ jobs:
             RAW="${{ inputs.image_repo || github.repository }}"
             IMAGE_REPO="ghcr.io/$(echo "$RAW" | tr '[:upper:]' '[:lower:]')"
           fi
-          echo "prep_tag=${IMAGE_REPO}:${{ inputs.image_tag || github.ref_name }}-${ARCH_SAFE}-prep" >> $GITHUB_OUTPUT
+          echo "prep_tag=${IMAGE_REPO}:${{ inputs.image_tag || github.ref_name }}-${ARCH_SAFE}-prep" >> "$GITHUB_OUTPUT"
         shell: bash
 
       - name: Copy app root from first-arch image and push
@@ -305,7 +305,7 @@ jobs:
         id: save_image_id
         run: |
           ARCH_SAFE='${{ steps.build_arch.outputs.arch_safe }}'
-          echo "arch_safe=$ARCH_SAFE" >> $GITHUB_OUTPUT
+          echo "arch_safe=$ARCH_SAFE" >> "$GITHUB_OUTPUT"
           printf '{ "%s": "%s" }\n' '${{ matrix.platform.arch }}' '${{ steps.build_arch.outputs.image }}' > "${ARCH_SAFE}-image_id.json"
         shell: bash
 
