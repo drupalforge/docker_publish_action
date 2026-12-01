@@ -92,7 +92,7 @@ jobs:
             echo "other_platforms=$(jq -c '.[1:]' <<< "$MATRIX")"
             echo "has_emulation=$(jq -r 'any(.[1:][]; .arch != "linux/amd64" and .arch != "linux/arm64")' <<< "$MATRIX")"
             echo "image_repo_encoded=$(jq -rn --arg repo "$IMAGE_REPO" '$repo | @uri')"
-            echo "platforms_key=$(jq -r '[.[].arch] | join(",")' <<< "$MATRIX")"
+            echo "platforms_key=$(jq -r '[.[].arch] | join("|")' <<< "$MATRIX")"
           } >> "$GITHUB_OUTPUT"
         shell: bash
 

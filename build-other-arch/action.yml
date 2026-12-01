@@ -101,7 +101,7 @@ runs:
           "$PREP_IMAGE")
 
         docker exec "$WEBSERVER" bash -c "rm -rf '${APP_ROOT}' && mkdir -p '${APP_ROOT}'"
-        docker exec --user 0:0 "$FIRST_ARCH_CONTAINER" tar -C "$APP_ROOT" --numeric-owner -cpf - . \
+        docker cp -a "$FIRST_ARCH_CONTAINER:$APP_ROOT/." - \
           | docker exec --user 0:0 -i "$WEBSERVER" tar -C "$APP_ROOT" --numeric-owner --same-owner -xpf -
         docker rm "$FIRST_ARCH_CONTAINER"
 
