@@ -29,6 +29,8 @@ jobs:
         run: jq -en -L scripts -f tests/build-strategy.jq
       - name: Test initialization environment
         run: jq -en -L scripts -f tests/init-env.jq
+      - name: Test platform hash cache
+        run: jq -en -L scripts -f tests/cache-state.jq
       - name: Test initialization environment transport
         run: python3 tests/init-env.py
 

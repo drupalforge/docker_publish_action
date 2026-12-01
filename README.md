@@ -8,6 +8,7 @@ This project provides GitHub Actions and workflows for building, publishing, and
 
 - Multi-arch Docker image builds (e.g., linux/amd64, linux/arm64)
 - Digest-based image pushes and manifest creation
+- Manifest reconciliation after all requested platform images are built
 - Automatic fallback from Docker Buildx cloud builder to local docker-container builder
 - MySQL service integration for post-build initialization
 - File hash-based change detection to skip unnecessary builds
@@ -21,11 +22,11 @@ This project provides GitHub Actions and workflows for building, publishing, and
 
 This section applies to the reusable workflow at `.github/workflows/docker-publish.yml`.
 
-By default the workflow builds `linux/amd64` on `ubuntu-26.04` and `linux/arm64` on `ubuntu-26.04-arm`. Set `platforms` to a comma-separated list to change the targets. The first platform initializes the app; the others build in parallel and copy its initialized app root. Set `max_parallel` to limit the concurrent jobs in each remaining-architecture matrix.
+By default the workflow builds `linux/amd64` on `ubuntu-26.04` and `linux/arm64` on `ubuntu-26.04-arm`. Set `platforms` to a comma-separated list to change the targets. The first platform initializes the app; the others build in parallel and copy its initialized app root. After all requested platform images succeed, the workflow publishes one manifest containing exactly the requested platforms. Set `max_parallel` to limit the concurrent jobs in each remaining-architecture matrix.
 
-Set `image_tag` to override the primary image tag (for example, `php-8.5`), and `additional_tags` to a space- or newline-separated list of extra tags (for example, `latest`). Without `image_tag`, the primary tag is the branch or tag name, and `latest` is also published on the default branch. When `image_tag` is set, `latest` is published only if it is listed in `additional_tags`. Architecture images use the primary tag or an architecture-specific suffix; hash caches and digest artifacts are keyed by the primary tag. Image tags must follow Docker's 1-128 character tag syntax, including any suffixes.
+Set `image_tag` to override the primary image tag (for example, `php-8.5`), and `additional_tags` to a space- or newline-separated list of extra tags (for example, `latest`). Without `image_tag`, the primary tag is the branch or tag name, and `latest` is also published on the default branch. When `image_tag` is set, `latest` is published only if it is listed in `additional_tags`. Architecture images use an architecture-specific suffix; hash caches and digest artifacts are keyed by the primary tag. Image tags must follow Docker's 1-128 character tag syntax, including any suffixes.
 
-To publish several images from one caller, call the workflow from a matrix job with a distinct combination of `image_repo` and `image_tag` per entry. The concurrency group and architecture artifact names include the effective repository and primary tag, so matrix entries targeting different images do not cancel each other or share image digests. The repository defaults to the GitHub repository, and the tag defaults to the branch or tag name. Concurrency group names are case-insensitive, so repositories or primary tags that differ only in case share a group. Do not add a caller concurrency group identical to the reusable workflow's group. A skip-triggered cancellation (only used when a build needs emulation) cancels the whole caller run, including other matrix entries.
+To publish several images from one caller, call the workflow from a matrix job with a distinct `image_repo` per entry. Runs targeting the same repository are serialized so manifest publication cannot race; architecture artifact names also include the effective repository, primary tag, run, and attempt. The repository defaults to the GitHub repository, and the tag defaults to the branch or tag name. Concurrency group names are case-insensitive, so repositories that differ only in case share a group. Do not add a caller concurrency group identical to the reusable workflow's group. A skip-triggered cancellation (only used when a build needs emulation) cancels the whole caller run, including other matrix entries.
 
 The workflow selects native runners for `linux/amd64` and `linux/arm64`; other platforms use an x64 runner with emulation. The action uses `scripts/build-strategy.jq` and the actual `runner.arch` to detect emulation and attempts Docker Buildx Cloud when Docker Hub is used for a cross-architecture build.
 
@@ -182,7 +183,9 @@ Builds a platform Docker image, runs post-build initialization, and outputs the 
 - `image_repo` (optional): Docker Hub image repository (defaults to GitHub repository)
 - `image_tag` (optional): Image tag (defaults to the branch or tag name)
 - `files_to_hash` (optional): List of files to check for changes (default: `composer.lock`)
-- `cached_hash` (optional): Previously cached files hash for comparison
+- `cached_hash` (optional): Legacy single-platform cached files hash for comparison
+- `cached_platform_hashes` (optional): JSON cache state containing per-platform hashes
+- `requested_platforms` (optional): JSON array of platforms that must all match before skipping
 - `build_platform` (optional): Target platform (e.g., `linux/amd64`, `linux/arm64`)
 - `base_image` (optional): Base Docker image to build from (default: `devpanel/php:8.3-base`)
 - `prepend_dockerfile_path` (optional): Path to a Dockerfile (relative to the app root) whose instructions are prepended before the base Dockerfile. Multi-stage builds with additional `FROM` stages are supported here. The file must not include a `# syntax=` directive. If omitted and `.devpanel/prepend.Dockerfile` exists in the app root, that file is prepended automatically.
@@ -198,7 +201,7 @@ Builds a platform Docker image, runs post-build initialization, and outputs the 
 - `skip`: Skip manifest generation
 - `image`: Image digest for this platform
 
-Outside `push` events, the action sets `skip=true` when `cached_hash` matches the computed `hash`. The hash includes the commit SHA, so a new commit, such as one that changes the published tags, always rebuilds. If tags change without a new commit (for example, through repository variables or `workflow_dispatch` inputs), delete the cache entries whose keys start with `files-hash:<image repo>:<primary tag>:` before running the workflow. Delete them on the repository's Actions > Caches page or with `gh cache delete`. Otherwise the run may be skipped and the new tags not published. When `cancel_run_on_skip` is `true`, the action also attempts to cancel the current workflow run to stop sibling jobs in a matrix. Enable it only when a sibling builds on QEMU emulation and would otherwise run much longer; GitHub reports cancelled runs with a cancellation error annotation. For cancellation to succeed, the caller must grant `actions: write` to `GITHUB_TOKEN`. If that permission is missing, or if the runner does not provide the `gh` CLI, the action logs a warning and continues without failing the workflow.
+Outside `push` events, the action sets `skip=true` only when every requested platform has the current files hash and the cached platform set exactly matches the request. If any requested platform is missing or outdated, all requested platforms are rebuilt because they share the initialized app root. The hash includes the commit SHA, so a new commit, such as one that changes the published tags, always rebuilds. If tags change without a new commit (for example, through repository variables or `workflow_dispatch` inputs), delete the cache entries whose keys start with `files-hash:<image repo>:<primary tag>:` before running the workflow. Delete them on the repository's Actions > Caches page or with `gh cache delete`. Otherwise the run may be skipped and the new tags not published. When `cancel_run_on_skip` is `true`, the action also attempts to cancel the current workflow run to stop sibling jobs in a matrix. Enable it only when a sibling builds on QEMU emulation and would otherwise run much longer; GitHub reports cancelled runs with a cancellation error annotation. For cancellation to succeed, the caller must grant `actions: write` to `GITHUB_TOKEN`. If that permission is missing, or if the runner does not provide the `gh` CLI, the action logs a warning and continues without failing the workflow.
 
 ### Manifest Action (`manifest/action.yml`)
 

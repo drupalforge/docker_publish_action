@@ -31,7 +31,13 @@ inputs:
     description: 'List of files to check for changes (space or newline separated). Relative paths are assumed to be in app root. Defaults to composer.lock if not provided.'
     required: false
   cached_hash:
-    description: 'Previously cached files hash for comparison.'
+    description: 'Legacy single-platform cached files hash for comparison.'
+    required: false
+  cached_platform_hashes:
+    description: 'JSON cache state containing the hash recorded for each published platform.'
+    required: false
+  requested_platforms:
+    description: 'JSON array of platforms that must all match before the action skips.'
     required: false
   build_platform:
     description: 'Target platform for the build. Defaults to linux/amd64.'
@@ -410,12 +416,24 @@ runs:
       id: compare_hash
       env:
         CACHED_HASH: ${{ inputs.cached_hash }}
+        CACHED_PLATFORM_HASHES: ${{ inputs.cached_platform_hashes || '{}' }}
+        REQUESTED_PLATFORMS: ${{ inputs.requested_platforms }}
         HASH: ${{ steps.hash_files.outputs.hash }}
+        SCRIPTS_PATH: ${{ github.action_path }}/scripts
       run: |
         echo "CHECK FOR CHANGES"
-        if [ -n "$CACHED_HASH" ] && [ "$CACHED_HASH" == "$HASH" ]; then
+        if [ -n "$REQUESTED_PLATFORMS" ]; then
+          if jq -en -L "$SCRIPTS_PATH" \
+            --argjson state "$CACHED_PLATFORM_HASHES" \
+            --argjson platforms "$REQUESTED_PLATFORMS" \
+            --arg hash "$HASH" \
+            'include "cache-state"; cache_state_current($state; $platforms; $hash)' >/dev/null 2>&1; then
+            echo "All requested platform hashes are current, skipping the publish."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+        elif [ -n "$CACHED_HASH" ] && [ "$CACHED_HASH" == "$HASH" ]; then
           echo "Hash unchanged, skipping rest of the action."
-          echo "skip=true" >> $GITHUB_OUTPUT
+          echo "skip=true" >> "$GITHUB_OUTPUT"
         fi
       shell: bash
 
