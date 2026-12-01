@@ -1,6 +1,16 @@
-def cache_state_current($state; $platforms; $hash):
+def platform_cache_hit($state; $platform; $commit):
   ($state | type == "object")
-  and ($state.platforms == $platforms)
-  and ($state.hashes | type == "object")
-  and ($platforms | length > 0)
-  and all($platforms[]; . as $platform | $state.hashes[$platform] == $hash);
+  and ($state.platforms | type == "object")
+  and ($state.platforms[$platform] | type == "object")
+  and ($state.platforms[$platform].commit == $commit)
+  and (($state.platforms[$platform].hash | type) == "string")
+  and (($state.platforms[$platform].image | type) == "string")
+  and ($state.platforms[$platform].image | length > 0);
+
+def platform_hash_current($state; $platform; $hash):
+  ($state | type == "object")
+  and ($state.platforms | type == "object")
+  and ($state.platforms[$platform] | type == "object")
+  and ($state.platforms[$platform].hash == $hash)
+  and (($state.platforms[$platform].image | type) == "string")
+  and ($state.platforms[$platform].image | length > 0);

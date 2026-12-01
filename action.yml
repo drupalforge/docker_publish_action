@@ -33,11 +33,8 @@ inputs:
   cached_hash:
     description: 'Legacy single-platform cached files hash for comparison.'
     required: false
-  cached_platform_hashes:
-    description: 'JSON cache state containing the hash recorded for each published platform.'
-    required: false
-  requested_platforms:
-    description: 'JSON array of platforms that must all match before the action skips.'
+  cached_platform_state:
+    description: 'JSON cache state containing each platform hash and its published image digest.'
     required: false
   build_platform:
     description: 'Target platform for the build. Defaults to linux/amd64.'
@@ -416,21 +413,21 @@ runs:
       id: compare_hash
       env:
         CACHED_HASH: ${{ inputs.cached_hash }}
-        CACHED_PLATFORM_HASHES: ${{ inputs.cached_platform_hashes || '{}' }}
-        REQUESTED_PLATFORMS: ${{ inputs.requested_platforms }}
+        CACHED_PLATFORM_STATE: ${{ inputs.cached_platform_state || '{}' }}
+        BUILD_PLATFORM: ${{ inputs.build_platform || 'linux/amd64' }}
         HASH: ${{ steps.hash_files.outputs.hash }}
         SCRIPTS_PATH: ${{ github.action_path }}/scripts
       run: |
         echo "CHECK FOR CHANGES"
-        if [ -n "$REQUESTED_PLATFORMS" ]; then
-          if jq -en -L "$SCRIPTS_PATH" \
-            --argjson state "$CACHED_PLATFORM_HASHES" \
-            --argjson platforms "$REQUESTED_PLATFORMS" \
-            --arg hash "$HASH" \
-            'include "cache-state"; cache_state_current($state; $platforms; $hash)' >/dev/null 2>&1; then
-            echo "All requested platform hashes are current, skipping the publish."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
+        if jq -en -L "$SCRIPTS_PATH" \
+          --argjson state "$CACHED_PLATFORM_STATE" \
+          --arg platform "$BUILD_PLATFORM" \
+          --arg hash "$HASH" \
+          'include "cache-state"; platform_hash_current($state; $platform; $hash)' >/dev/null 2>&1; then
+          CACHED_IMAGE=$(jq -er --arg platform "$BUILD_PLATFORM" '.platforms[$platform].image' <<< "$CACHED_PLATFORM_STATE")
+          echo "cached_image=$CACHED_IMAGE" >> "$GITHUB_OUTPUT"
+          echo "Platform hash unchanged, skipping image publication."
+          echo "skip=true" >> "$GITHUB_OUTPUT"
         elif [ -n "$CACHED_HASH" ] && [ "$CACHED_HASH" == "$HASH" ]; then
           echo "Hash unchanged, skipping rest of the action."
           echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -483,4 +480,4 @@ outputs:
     value: ${{ steps.compare_hash.outputs.skip }}
   image:
     description: 'Image pushed for this platform'
-    value: ${{ steps.push_image.outputs.image }}
+    value: ${{ steps.push_image.outputs.image || steps.compare_hash.outputs.cached_image }}
