@@ -70,6 +70,7 @@ jobs:
       other_platforms: ${{ steps.split.outputs.other_platforms }}
       has_emulation: ${{ steps.split.outputs.has_emulation }}
       image_repo_encoded: ${{ steps.split.outputs.image_repo_encoded }}
+      platforms_key: ${{ steps.split.outputs.platforms_key }}
     steps:
       - name: Split platforms list
         id: split
@@ -91,10 +92,12 @@ jobs:
             echo "other_platforms=$(jq -c '.[1:]' <<< "$MATRIX")"
             echo "has_emulation=$(jq -r 'any(.[1:][]; .arch != "linux/amd64" and .arch != "linux/arm64")' <<< "$MATRIX")"
             echo "image_repo_encoded=$(jq -rn --arg repo "$IMAGE_REPO" '$repo | @uri')"
+            echo "platforms_key=$(jq -r '[.[].arch] | join(",")' <<< "$MATRIX")"
           } >> "$GITHUB_OUTPUT"
         shell: bash
 
   retrieve-files-hash:
+    needs: [determine-platforms]
     runs-on: ubuntu-latest
     steps:
       - name: Restore files hash cache
@@ -102,9 +105,9 @@ jobs:
         uses: actions/cache/restore@v5.0.5
         with:
           path: .files_hash.cache
-          key: files-hash:${{ inputs.image_repo || github.repository }}:${{ inputs.image_tag || github.ref_name }}:${{ github.run_id }}:${{ github.run_attempt }}
+          key: files-hash:${{ inputs.image_repo || github.repository }}:${{ inputs.image_tag || github.ref_name }}:${{ needs.determine-platforms.outputs.platforms_key }}:${{ github.run_id }}:${{ github.run_attempt }}
           restore-keys: |
-            files-hash:${{ inputs.image_repo || github.repository }}:${{ inputs.image_tag || github.ref_name }}:
+            files-hash:${{ inputs.image_repo || github.repository }}:${{ inputs.image_tag || github.ref_name }}:${{ needs.determine-platforms.outputs.platforms_key }}:
 
       - name: Read cached hash value
         if: github.event_name != 'push' && steps.cache.outputs.cache-matched-key
@@ -345,7 +348,9 @@ jobs:
     needs:
       - retrieve-files-hash
       - build-first-arch
-    if: needs.build-first-arch.result == 'success' && needs.build-first-arch.outputs.skip != 'true'
+      - create-manifest
+      - determine-platforms
+    if: needs.build-first-arch.result == 'success' && needs.build-first-arch.outputs.skip != 'true' && needs.create-manifest.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Check out code
@@ -370,4 +375,4 @@ jobs:
         uses: actions/cache/save@v5.0.5
         with:
           path: .files_hash.cache
-          key: files-hash:${{ inputs.image_repo || github.repository }}:${{ inputs.image_tag || github.ref_name }}:${{ github.run_id }}:${{ github.run_attempt }}
+          key: files-hash:${{ inputs.image_repo || github.repository }}:${{ inputs.image_tag || github.ref_name }}:${{ needs.determine-platforms.outputs.platforms_key }}:${{ github.run_id }}:${{ github.run_attempt }}

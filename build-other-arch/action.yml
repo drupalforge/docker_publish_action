@@ -89,10 +89,6 @@ runs:
           APP_ROOT="/var/www/html"
         fi
 
-        mkdir -p /tmp/first_arch_app_root
-        docker cp "${FIRST_ARCH_CONTAINER}:${APP_ROOT}/." /tmp/first_arch_app_root/
-        docker rm "$FIRST_ARCH_CONTAINER"
-
         docker pull --platform "${{ inputs.arch }}" "$PREP_IMAGE"
         WEBSERVER=$(docker run -d \
           --platform "${{ inputs.arch }}" \
@@ -105,7 +101,9 @@ runs:
           "$PREP_IMAGE")
 
         docker exec "$WEBSERVER" bash -c "rm -rf '${APP_ROOT}' && mkdir -p '${APP_ROOT}'"
-        docker cp /tmp/first_arch_app_root/. "${WEBSERVER}:${APP_ROOT}/"
+        docker exec --user 0:0 "$FIRST_ARCH_CONTAINER" tar -C "$APP_ROOT" --numeric-owner -cpf - . \
+          | docker exec --user 0:0 -i "$WEBSERVER" tar -C "$APP_ROOT" --numeric-owner --same-owner -xpf -
+        docker rm "$FIRST_ARCH_CONTAINER"
 
         ARCH_SAFE="${{ inputs.arch }}"
         ARCH_SAFE="${ARCH_SAFE//\//_}"
