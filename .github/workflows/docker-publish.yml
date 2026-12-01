@@ -361,8 +361,9 @@ jobs:
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MATCHED_KEY: ${{ needs.retrieve-files-hash.outputs.matched_key }}
         run: |
-          gh cache delete ${{ needs.retrieve-files-hash.outputs.matched_key }}
+          gh cache delete "$MATCHED_KEY"
         shell: bash
 
       - name: Save new hash to cache file
