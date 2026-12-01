@@ -45,8 +45,8 @@ on:
         description: 'Maximum simultaneous architecture builds. Unlimited when unset or 0.'
         required: false
         type: number
-      reuse_cached_platforms:
-        description: 'Reuse current cached platform images and build only missing platforms instead of rebuilding the requested set.'
+      reuse_cached_app_root:
+        description: 'Reuse a saved initialized app root instead of running initialization again.'
         required: false
         type: boolean
         default: false
@@ -134,58 +134,53 @@ jobs:
     needs: [determine-platforms, retrieve-files-hash]
     runs-on: ubuntu-latest
     outputs:
-      first_cached: ${{ steps.plan.outputs.first_cached }}
+      reuse_app_root: ${{ steps.plan.outputs.reuse_app_root }}
+      skip_images: ${{ steps.plan.outputs.skip_images }}
       first_image: ${{ steps.plan.outputs.first_image }}
-      first_hash: ${{ steps.plan.outputs.first_hash }}
-      other_platforms_to_build: ${{ steps.plan.outputs.other_platforms_to_build }}
     steps:
-      - name: Select cached and uncached platform images
+      - name: Plan app-root reuse and image skips
         id: plan
         env:
           CACHED_PLATFORM_STATE: ${{ needs.retrieve-files-hash.outputs.cached_platform_state }}
           PLATFORMS_JSON: ${{ needs.determine-platforms.outputs.platforms_json }}
-          OTHER_PLATFORMS: ${{ needs.determine-platforms.outputs.other_platforms }}
           COMMIT: ${{ github.sha }}
           EVENT_NAME: ${{ github.event_name }}
-          REUSE_CACHED_PLATFORMS: ${{ inputs.reuse_cached_platforms }}
+          REUSE_CACHED_APP_ROOT: ${{ inputs.reuse_cached_app_root }}
         run: |
           set -euo pipefail
           PLAN=$(jq -cn \
             --argjson state "$CACHED_PLATFORM_STATE" \
             --argjson platforms "$PLATFORMS_JSON" \
-            --argjson others "$OTHER_PLATFORMS" \
             --arg commit "$COMMIT" \
             --arg event "$EVENT_NAME" \
-            --argjson reuse_missing "$REUSE_CACHED_PLATFORMS" '
-              def cache_hit($platform):
-                ($state.platforms[$platform] | type == "object")
-                and ($state.platforms[$platform].commit == $commit)
-                and (($state.platforms[$platform].hash | type) == "string")
-                and (($state.platforms[$platform].image | type) == "string")
-                and ($state.platforms[$platform].image | length > 0);
+            --argjson reuse_root "$REUSE_CACHED_APP_ROOT" '
               $platforms[0] as $first |
-              ($event != "push" and all($platforms[]; cache_hit(.))) as $all_cached |
-              ($event != "push" and cache_hit($first) and ($all_cached or $reuse_missing)) as $first_cached |
+              ($state.app_root | type == "object"
+                and .commit == $commit
+                and (.image | type == "string")
+                and (.image | length > 0)
+                and (.platform | type == "string")
+                and (.hash | type == "string")
+                and (.hash | length > 0)) as $saved_root_valid |
+              ($reuse_root and $saved_root_valid) as $reuse_app_root |
+              ($event != "push" and $reuse_app_root and all($platforms[];
+                . as $platform
+                | ($state.platforms[$platform] | type == "object")
+                and ($state.platforms[$platform].hash == $state.app_root.hash)
+                and (($state.platforms[$platform].image | type) == "string")
+                and ($state.platforms[$platform].image | length > 0))) as $skip_images |
               {
-                first_cached: $first_cached,
-                first_image: (if $first_cached then
-                  (if $state.app_root.platform == $first and $state.app_root.commit == $commit
-                   then $state.app_root.image else $state.platforms[$first].image end)
+                reuse_app_root: $reuse_app_root,
+                skip_images: $skip_images,
+                first_image: (if $skip_images
+                  then $state.platforms[$first].image
                   else "" end),
-                first_hash: (if $first_cached then $state.platforms[$first].hash else "" end),
-                other_platforms_to_build:
-                  (if $event == "push" or ($all_cached | not) and ($reuse_missing | not) or ($first_cached | not)
-                   then $others
-                   else ($others | map(. as $platform |
-                     select(cache_hit($platform.arch) | not)))
-                   end)
               }
             ')
           {
-            echo "first_cached=$(jq -r '.first_cached' <<< "$PLAN")"
+            echo "reuse_app_root=$(jq -r '.reuse_app_root' <<< "$PLAN")"
+            echo "skip_images=$(jq -r '.skip_images' <<< "$PLAN")"
             echo "first_image=$(jq -r '.first_image' <<< "$PLAN")"
-            echo "first_hash=$(jq -r '.first_hash' <<< "$PLAN")"
-            echo "other_platforms_to_build=$(jq -c '.other_platforms_to_build' <<< "$PLAN")"
           } >> "$GITHUB_OUTPUT"
         shell: bash
 
@@ -268,7 +263,7 @@ jobs:
     steps:
       - name: Publish image
         id: publish
-        if: needs.plan-platform-builds.outputs.first_cached != 'true'
+        if: needs.plan-platform-builds.outputs.reuse_app_root != 'true' && needs.plan-platform-builds.outputs.skip_images != 'true'
         uses: drupalforge/docker_publish_action@main
         env:
           NETWORK: ${{ job.services.mysql.network }}
@@ -282,34 +277,78 @@ jobs:
           image_tag: ${{ inputs.image_tag || github.ref_name }}-${{ needs.determine-platforms.outputs.first_platform_safe }}
           files_to_hash: ${{ inputs.files_to_hash || null }}
           build_platform: ${{ needs.determine-platforms.outputs.first_platform }}
+          cached_platform_state: ${{ needs.retrieve-files-hash.outputs.cached_platform_state }}
+          requested_platforms: ${{ needs.determine-platforms.outputs.platforms_json }}
           base_image: ${{ inputs.base_image || null }}
           prepend_dockerfile_path: ${{ inputs.prepend_dockerfile_path || null }}
           dockerfile_path: ${{ inputs.dockerfile_path || null }}
           # Cancel sibling jobs only when one of them is slowed by emulation.
-          cancel_run_on_skip: ${{ needs.determine-platforms.outputs.has_emulation }}
+          cancel_run_on_skip: false
+
+      - name: Prepare first-platform image
+        id: prepare_first
+        if: needs.plan-platform-builds.outputs.reuse_app_root == 'true' && needs.plan-platform-builds.outputs.skip_images != 'true'
+        uses: drupalforge/docker_publish_action/prepare-other-arch@main
+        with:
+          arch: ${{ needs.determine-platforms.outputs.first_platform }}
+          use_dockerhub: ${{ needs.determine-registry.outputs.use_dockerhub }}
+          dockerhub_username: ${{ inputs.dockerhub_username || null }}
+          dockerhub_token: ${{ secrets.dockerhub_token || null }}
+          image_repo: ${{ inputs.image_repo || github.repository }}
+          ref_name: ${{ inputs.image_tag || github.ref_name }}
+          repository_owner: ${{ github.repository_owner }}
+          repository_private: ${{ github.event.repository.private }}
+          prepend_dockerfile_path: ${{ inputs.prepend_dockerfile_path || null }}
+          dockerfile_path: ${{ inputs.dockerfile_path || null }}
+          base_image: ${{ inputs.base_image || null }}
+
+      - name: Build first-platform image using saved app root
+        id: copy_first
+        if: needs.plan-platform-builds.outputs.reuse_app_root == 'true' && needs.plan-platform-builds.outputs.skip_images != 'true'
+        uses: drupalforge/docker_publish_action/build-other-arch@main
+        with:
+          arch: ${{ needs.determine-platforms.outputs.first_platform }}
+          prep_image: ${{ steps.prepare_first.outputs.prep_tag }}
+          first_arch_image: ${{ fromJson(needs.retrieve-files-hash.outputs.cached_platform_state).app_root.image }}
+          first_arch_platform: ${{ fromJson(needs.retrieve-files-hash.outputs.cached_platform_state).app_root.platform }}
+          use_dockerhub: ${{ needs.determine-registry.outputs.use_dockerhub }}
+          dockerhub_username: ${{ inputs.dockerhub_username || null }}
+          dockerhub_token: ${{ secrets.dockerhub_token || null }}
+          image_repo: ${{ inputs.image_repo || github.repository }}
+          ref_name: ${{ inputs.image_tag || github.ref_name }}
+          repository_owner: ${{ github.repository_owner }}
+          repository_private: ${{ github.event.repository.private }}
 
       - name: Resolve first-platform image
         id: effective_image
         env:
-          CACHE_HIT: ${{ needs.plan-platform-builds.outputs.first_cached }}
+          SKIP_IMAGES: ${{ needs.plan-platform-builds.outputs.skip_images }}
+          REUSE_APP_ROOT: ${{ needs.plan-platform-builds.outputs.reuse_app_root }}
           CACHED_IMAGE: ${{ needs.plan-platform-builds.outputs.first_image }}
-          CACHED_HASH: ${{ needs.plan-platform-builds.outputs.first_hash }}
+          CACHED_HASH: ${{ fromJson(needs.retrieve-files-hash.outputs.cached_platform_state).app_root.hash }}
           PUBLISHED_IMAGE: ${{ steps.publish.outputs.image }}
           PUBLISHED_HASH: ${{ steps.publish.outputs.hash }}
           PUBLISH_SKIP: ${{ steps.publish.outputs.skip }}
+          COPIED_IMAGE: ${{ steps.copy_first.outputs.image }}
         run: |
-          if [ "$CACHE_HIT" = true ]; then
+          if [ "$SKIP_IMAGES" = true ]; then
             IMAGE="$CACHED_IMAGE"
             HASH="$CACHED_HASH"
             SKIP=true
+          elif [ "$REUSE_APP_ROOT" = true ]; then
+            IMAGE="$COPIED_IMAGE"
+            HASH="$CACHED_HASH"
+            SKIP=false
           else
             IMAGE="$PUBLISHED_IMAGE"
             HASH="$PUBLISHED_HASH"
             SKIP="${PUBLISH_SKIP:-false}"
           fi
-          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
-          echo "hash=$HASH" >> "$GITHUB_OUTPUT"
-          echo "skip=$SKIP" >> "$GITHUB_OUTPUT"
+          {
+            echo "image=$IMAGE"
+            echo "hash=$HASH"
+            echo "skip=$SKIP"
+          } >> "$GITHUB_OUTPUT"
         shell: bash
 
       - name: Save image ID to file
@@ -339,14 +378,14 @@ jobs:
       image: ${{ steps.effective_image.outputs.image }}
 
   prepare-other-arch:
-    needs: [plan-platform-builds, determine-registry]
-    if: needs.plan-platform-builds.outputs.other_platforms_to_build != '[]'
+    needs: [determine-platforms, plan-platform-builds, determine-registry]
+    if: needs.plan-platform-builds.outputs.skip_images != 'true' && needs.determine-platforms.outputs.other_platforms != '[]'
     runs-on: ${{ matrix.platform.runner }}
     strategy:
       fail-fast: false
       max-parallel: ${{ inputs.max_parallel || 256 }}
       matrix:
-        platform: ${{ fromJson(needs.plan-platform-builds.outputs.other_platforms_to_build) }}
+        platform: ${{ fromJson(needs.determine-platforms.outputs.other_platforms) }}
     steps:
       - name: Build arch-specific image (no app root)
         id: prepare_arch
@@ -366,13 +405,13 @@ jobs:
 
   build-other-arch:
     needs: [determine-platforms, plan-platform-builds, build-first-arch, prepare-other-arch, determine-registry]
-    if: needs.plan-platform-builds.outputs.other_platforms_to_build != '[]'
+    if: needs.plan-platform-builds.outputs.skip_images != 'true' && needs.build-first-arch.outputs.skip != 'true' && needs.determine-platforms.outputs.other_platforms != '[]'
     runs-on: ${{ matrix.platform.runner }}
     strategy:
       fail-fast: false
       max-parallel: ${{ inputs.max_parallel || 256 }}
       matrix:
-        platform: ${{ fromJson(needs.plan-platform-builds.outputs.other_platforms_to_build) }}
+        platform: ${{ fromJson(needs.determine-platforms.outputs.other_platforms) }}
     steps:
       - name: Resolve prep image tag for this arch
         id: resolve_prep
@@ -425,7 +464,7 @@ jobs:
 
   create-manifest:
     needs: [determine-platforms, retrieve-files-hash, plan-platform-builds, build-first-arch, prepare-other-arch, build-other-arch, determine-registry]
-    if: ${{ always() && needs.determine-registry.result == 'success' && needs.build-first-arch.result == 'success' && (needs.plan-platform-builds.outputs.other_platforms_to_build == '[]' || (needs.prepare-other-arch.result == 'success' && needs.build-other-arch.result == 'success')) }}
+    if: ${{ always() && needs.determine-registry.result == 'success' && needs.build-first-arch.result == 'success' && needs.build-first-arch.outputs.skip != 'true' && (needs.determine-platforms.outputs.other_platforms == '[]' || (needs.prepare-other-arch.result == 'success' && needs.build-other-arch.result == 'success')) }}
     runs-on: ubuntu-latest
     outputs:
       images: ${{ steps.images.outputs.images }}
@@ -504,7 +543,13 @@ jobs:
              | reduce $platforms[] as $platform ($saved;
                  .[$platform] = {hash: $hash, image: $images[$platform], commit: $commit}
                )
-             | {platforms: ., app_root: .[$platforms[0]]}' \
+             | . as $saved
+             | {platforms: $saved, app_root: {
+                 image: $images[$platforms[0]],
+                 hash: $hash,
+                 commit: $commit,
+                 platform: $platforms[0]
+               }}' \
             > .files_hash.cache
         shell: bash
 

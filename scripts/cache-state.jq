@@ -1,16 +1,14 @@
-def platform_cache_hit($state; $platform; $commit):
-  ($state | type == "object")
-  and ($state.platforms | type == "object")
-  and ($state.platforms[$platform] | type == "object")
-  and ($state.platforms[$platform].commit == $commit)
-  and (($state.platforms[$platform].hash | type) == "string")
-  and (($state.platforms[$platform].image | type) == "string")
-  and ($state.platforms[$platform].image | length > 0);
+def requested_platforms_current($state; $platforms; $hash):
+  ($platforms | type == "array")
+  and ($platforms | length > 0)
+  and all($platforms[];
+    . as $platform
+    | ($state.platforms[$platform] | type == "object")
+    and ($state.platforms[$platform].hash == $hash)
+    and (($state.platforms[$platform].image | type) == "string")
+    and ($state.platforms[$platform].image | length > 0)
+  );
 
-def platform_hash_current($state; $platform; $hash):
-  ($state | type == "object")
-  and ($state.platforms | type == "object")
-  and ($state.platforms[$platform] | type == "object")
-  and ($state.platforms[$platform].hash == $hash)
-  and (($state.platforms[$platform].image | type) == "string")
-  and ($state.platforms[$platform].image | length > 0);
+def can_skip_publish($state; $platforms; $hash; $event):
+  ($event != "push")
+  and requested_platforms_current($state; $platforms; $hash);

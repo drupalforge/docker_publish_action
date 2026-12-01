@@ -1,19 +1,27 @@
 include "cache-state";
 
 [
-  ({platforms: {"linux/amd64": {commit: "abc", hash: "hash", image: "repo@sha256:1"}}}
-    | platform_cache_hit(.; "linux/amd64"; "abc")),
-  ({platforms: {"linux/amd64": {commit: "abc", hash: "hash", image: "repo@sha256:1"}}}
-    | platform_cache_hit(.; "linux/arm64"; "abc") | not),
-  ({platforms: {"linux/amd64": {commit: "old", hash: "hash", image: "repo@sha256:1"}}}
-    | platform_cache_hit(.; "linux/amd64"; "abc") | not),
-  ({platforms: {"linux/amd64": {commit: "abc", hash: "hash"}}}
-    | platform_cache_hit(.; "linux/amd64"; "abc") | not),
-  ({platforms: {"linux/amd64": {commit: "abc", hash: "hash", image: "repo@sha256:1"}}}
-    | platform_hash_current(.; "linux/amd64"; "hash")),
-  ({platforms: {"linux/amd64": {commit: "abc", hash: "old", image: "repo@sha256:1"}}}
-    | platform_hash_current(.; "linux/amd64"; "hash") | not),
-  ({platforms: {"linux/amd64": {commit: "abc", hash: "hash", image: "repo@sha256:1"}}}
-    | . as $state | platform_cache_hit($state; "linux/amd64"; "abc")
-      and platform_cache_hit($state; "linux/amd64"; "abc"))
+  ({platforms: {
+    "linux/amd64": {hash: "hash", image: "repo@sha256:1"},
+    "linux/arm64": {hash: "hash", image: "repo@sha256:2"}
+  }} | requested_platforms_current(.; ["linux/amd64", "linux/arm64"]; "hash")),
+  ({platforms: {
+    "linux/amd64": {hash: "hash", image: "repo@sha256:1"},
+    "linux/arm64": {hash: "hash", image: "repo@sha256:2"}
+  }} | can_skip_publish(.; ["linux/amd64", "linux/arm64"]; "hash"; "workflow_dispatch")),
+  ({platforms: {
+    "linux/amd64": {hash: "hash", image: "repo@sha256:1"},
+    "linux/arm64": {hash: "hash", image: "repo@sha256:2"}
+  }} | can_skip_publish(.; ["linux/amd64", "linux/arm64"]; "hash"; "push") | not),
+  ({platforms: {"linux/amd64": {hash: "hash", image: "repo@sha256:1"}}}
+    | requested_platforms_current(.; ["linux/amd64", "linux/arm64"]; "hash") | not),
+  ({platforms: {
+    "linux/amd64": {hash: "hash", image: "repo@sha256:1"},
+    "linux/arm64": {hash: "stale", image: "repo@sha256:2"}
+  }} | requested_platforms_current(.; ["linux/amd64", "linux/arm64"]; "hash") | not),
+  ({platforms: {
+    "linux/amd64": {hash: "hash", image: "repo@sha256:1"},
+    "linux/arm64": {hash: "hash"}
+  }} | requested_platforms_current(.; ["linux/amd64", "linux/arm64"]; "hash") | not),
+  ({} | requested_platforms_current(.; []; "hash") | not)
 ] | all
