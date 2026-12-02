@@ -23,5 +23,9 @@ include "cache-state";
     "linux/amd64": {hash: "hash", image: "repo@sha256:1"},
     "linux/arm64": {hash: "hash"}
   }} | requested_platforms_current(.; ["linux/amd64", "linux/arm64"]; "hash") | not),
+  ({platforms: {
+    "linux/amd64": {hash: "old-hash", image: "repo@sha256:1"},
+    "linux/arm64": {hash: "old-hash", image: "repo@sha256:2"}
+  }} | can_skip_publish(.; ["linux/amd64", "linux/arm64"]; "current-hash"; "workflow_dispatch") | not),
   ({} | requested_platforms_current(.; []; "hash") | not)
 ] | all

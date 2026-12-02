@@ -63,7 +63,7 @@ on:
         description: 'JSON object of string environment variables passed only to init.sh at runtime'
         required: false
 concurrency:
-  group: docker-publish:${{ inputs.image_repo || github.repository }}:${{ inputs.image_tag || github.ref_name }}
+  group: ${{ github.workflow }}:${{ inputs.image_repo || github.repository }}:${{ inputs.image_tag || github.ref_name }}
   cancel-in-progress: true
 jobs:
   determine-platforms:
@@ -76,12 +76,14 @@ jobs:
       image_repo_encoded: ${{ steps.split.outputs.image_repo_encoded }}
       platforms_json: ${{ steps.split.outputs.platforms_json }}
       first_platform_safe: ${{ steps.split.outputs.first_platform_safe }}
+      hash_config: ${{ steps.split.outputs.hash_config }}
     steps:
       - name: Split platforms list
         id: split
         env:
           PLATFORMS: ${{ inputs.platforms || vars.PLATFORMS || 'linux/amd64,linux/arm64' }}
           IMAGE_REPO: ${{ inputs.image_repo || github.repository }}
+          FILES_TO_HASH: ${{ inputs.files_to_hash || 'composer.lock' }}
         run: |
           set -euo pipefail
           MATRIX=$(jq -cn --arg platforms "$PLATFORMS" '
@@ -101,11 +103,12 @@ jobs:
             echo "image_repo_encoded=$(jq -rn --arg repo "$IMAGE_REPO" '$repo | @uri')"
             echo "platforms_json=$(jq -c '[.[].arch]' <<< "$MATRIX")"
             echo "first_platform_safe=$(jq -r '.[0].arch | gsub("/"; "_")' <<< "$MATRIX")"
+            echo "hash_config=$(printf '%s' "$FILES_TO_HASH" | sha256sum | cut -d' ' -f1)"
           } >> "$GITHUB_OUTPUT"
         shell: bash
 
   retrieve-files-hash:
-    needs: [determine-platforms]
+    needs: [determine-platforms, determine-registry]
     runs-on: ubuntu-latest
     steps:
       - name: Restore files hash cache
@@ -113,9 +116,9 @@ jobs:
         uses: actions/cache/restore@v5.0.5
         with:
           path: .files_hash.cache
-          key: files-hash:${{ inputs.image_repo || github.repository }}:${{ inputs.image_tag || github.ref_name }}:${{ github.run_id }}:${{ github.run_attempt }}
+          key: files-hash:${{ needs.determine-registry.outputs.use_dockerhub == 'true' && 'docker.io' || 'ghcr.io' }}:${{ inputs.image_repo || github.repository }}:${{ inputs.image_tag || github.ref_name }}:${{ needs.determine-platforms.outputs.hash_config }}:${{ github.run_id }}:${{ github.run_attempt }}
           restore-keys: |
-            files-hash:${{ inputs.image_repo || github.repository }}:${{ inputs.image_tag || github.ref_name }}:
+            files-hash:${{ needs.determine-registry.outputs.use_dockerhub == 'true' && 'docker.io' || 'ghcr.io' }}:${{ inputs.image_repo || github.repository }}:${{ inputs.image_tag || github.ref_name }}:${{ needs.determine-platforms.outputs.hash_config }}:
 
       - name: Read cached hash value
         if: steps.cache.outputs.cache-matched-key
@@ -137,7 +140,7 @@ jobs:
       skip_images: ${{ steps.plan.outputs.skip_images }}
       first_image: ${{ steps.plan.outputs.first_image }}
     steps:
-      - name: Plan app-root reuse and image skips
+      - name: Plan app-root reuse
         id: plan
         env:
           CACHED_PLATFORM_STATE: ${{ needs.retrieve-files-hash.outputs.cached_platform_state }}
@@ -162,7 +165,7 @@ jobs:
                 and (.hash | type == "string")
                 and (.hash | length > 0)) as $saved_root_valid |
               ($reuse_root and $saved_root_valid) as $reuse_app_root |
-              ($event != "push" and $saved_root_valid and all($platforms[];
+              ($reuse_app_root and $event != "push" and all($platforms[];
                 . as $platform
                 | ($state.platforms[$platform] | type == "object")
                 and ($state.platforms[$platform].hash == $state.app_root.hash)
@@ -511,6 +514,7 @@ jobs:
       - determine-platforms
       - build-other-arch
       - plan-platform-builds
+      - determine-registry
     if: ${{ always() && needs.build-first-arch.result == 'success' && needs.create-manifest.result == 'success' && (needs.build-other-arch.result == 'success' || needs.build-other-arch.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
@@ -556,7 +560,7 @@ jobs:
         uses: actions/cache/save@v5.0.5
         with:
           path: .files_hash.cache
-          key: files-hash:${{ inputs.image_repo || github.repository }}:${{ inputs.image_tag || github.ref_name }}:${{ github.run_id }}:${{ github.run_attempt }}
+          key: files-hash:${{ needs.determine-registry.outputs.use_dockerhub == 'true' && 'docker.io' || 'ghcr.io' }}:${{ inputs.image_repo || github.repository }}:${{ inputs.image_tag || github.ref_name }}:${{ needs.determine-platforms.outputs.hash_config }}:${{ github.run_id }}:${{ github.run_attempt }}
 
       - name: Delete old cached hash
         if: needs.retrieve-files-hash.outputs.matched_key

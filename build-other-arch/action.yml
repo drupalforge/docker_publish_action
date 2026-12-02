@@ -119,9 +119,12 @@ runs:
           -e CODES_ENABLE="no" \
           "$PREP_IMAGE")
 
-        docker exec --user 0:0 "$WEBSERVER" sh -c 'rm -rf -- "$1" && mkdir -p -- "$1"' sh "$APP_ROOT"
+        APP_UID=$(docker exec "$WEBSERVER" id -u)
+        APP_GID=$(docker exec "$WEBSERVER" id -g)
+        docker exec --user 0:0 "$WEBSERVER" sh -c \
+          'rm -rf -- "$1" && mkdir -p -- "$1" && chown "$2:$3" -- "$1"' sh "$APP_ROOT" "$APP_UID" "$APP_GID"
         docker cp -a "$FIRST_ARCH_CONTAINER:$APP_ROOT/." - \
-          | docker exec --user 0:0 -i "$WEBSERVER" tar -C "$APP_ROOT" --numeric-owner --same-owner -xpf -
+          | docker exec -i "$WEBSERVER" tar -C "$APP_ROOT" --no-same-owner -xpf -
         docker rm "$FIRST_ARCH_CONTAINER"
 
         ARCH_SAFE="$ARCH"
