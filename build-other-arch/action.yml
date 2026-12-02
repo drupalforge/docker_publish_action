@@ -5,7 +5,7 @@ inputs:
     description: 'Target platform (e.g. linux/arm64).'
     required: true
   prep_image:
-    description: 'Intermediate image tag produced by prepare-other-arch (already built for this arch).'
+    description: 'Local image tag produced by prepare-other-arch (already built for this arch).'
     required: true
   first_arch_image:
     description: 'Digest of the first-arch image to copy the app root from.'
@@ -60,27 +60,47 @@ runs:
         password: ${{ github.token }}
 
     - name: Set IMAGE_REPO variable
+      env:
+        USE_DOCKERHUB: ${{ inputs.use_dockerhub }}
+        RAW: ${{ inputs.image_repo }}
       run: |
-        if [ "${{ inputs.use_dockerhub }}" = "true" ]; then
-          echo "IMAGE_REPO=${{ inputs.image_repo }}" >> $GITHUB_ENV
+        if [[ "$RAW" == *$'\n'* || "$RAW" == *$'\r'* ]]; then
+          echo "::error::Image repository must not contain newlines."
+          exit 1
+        fi
+        if [ "$USE_DOCKERHUB" = "true" ]; then
+          echo "IMAGE_REPO=$RAW" >> "$GITHUB_ENV"
         else
-          RAW="${{ inputs.image_repo }}"
-          echo "IMAGE_REPO=ghcr.io/$(echo "$RAW" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+          echo "IMAGE_REPO=ghcr.io/$(echo "$RAW" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
         fi
       shell: bash
 
+    - name: Determine whether emulation is needed
+      id: emulation
+      env:
+        PLATFORM: ${{ inputs.arch }}
+        RUNNER_ARCHITECTURE: ${{ runner.arch }}
+        SCRIPTS_PATH: ${{ github.action_path }}/../scripts
+      run: |
+        jq -nr -L "$SCRIPTS_PATH" --arg platform "$PLATFORM" --arg runner "$RUNNER_ARCHITECTURE" \
+          'include "build-strategy"; "needed=\(emulation_required($platform; $runner))"' >> "$GITHUB_OUTPUT"
+      shell: bash
+
     - name: Set up QEMU
+      if: steps.emulation.outputs.needed == 'true'
       uses: docker/setup-qemu-action@v4.0.0
 
     - name: Copy app root from first-arch image and push
       id: push_image
       env:
         SOURCE_REPO: ${{ github.server_url }}/${{ github.repository }}
+        FIRST_ARCH_IMAGE: ${{ inputs.first_arch_image }}
+        FIRST_ARCH_PLATFORM: ${{ inputs.first_arch_platform }}
+        PREP_IMAGE: ${{ inputs.prep_image }}
+        ARCH: ${{ inputs.arch }}
+        REF_NAME: ${{ inputs.ref_name }}
       run: |
         set -euo pipefail
-        FIRST_ARCH_IMAGE="${{ inputs.first_arch_image }}"
-        FIRST_ARCH_PLATFORM="${{ inputs.first_arch_platform }}"
-        PREP_IMAGE="${{ inputs.prep_image }}"
 
         docker pull --platform "$FIRST_ARCH_PLATFORM" "$FIRST_ARCH_IMAGE"
         FIRST_ARCH_CONTAINER=$(docker create --platform "$FIRST_ARCH_PLATFORM" "$FIRST_ARCH_IMAGE")
@@ -89,9 +109,8 @@ runs:
           APP_ROOT="/var/www/html"
         fi
 
-        docker pull --platform "${{ inputs.arch }}" "$PREP_IMAGE"
         WEBSERVER=$(docker run -d \
-          --platform "${{ inputs.arch }}" \
+          --platform "$ARCH" \
           -e DP_APP_ID="$IMAGE_REPO" \
           -e APP_ROOT="$APP_ROOT" \
           -e WEB_ROOT="${APP_ROOT}/web" \
@@ -100,14 +119,14 @@ runs:
           -e CODES_ENABLE="no" \
           "$PREP_IMAGE")
 
-        docker exec "$WEBSERVER" bash -c "rm -rf '${APP_ROOT}' && mkdir -p '${APP_ROOT}'"
+        docker exec --user 0:0 "$WEBSERVER" sh -c 'rm -rf -- "$1" && mkdir -p -- "$1"' sh "$APP_ROOT"
         docker cp -a "$FIRST_ARCH_CONTAINER:$APP_ROOT/." - \
           | docker exec --user 0:0 -i "$WEBSERVER" tar -C "$APP_ROOT" --numeric-owner --same-owner -xpf -
         docker rm "$FIRST_ARCH_CONTAINER"
 
-        ARCH_SAFE="${{ inputs.arch }}"
+        ARCH_SAFE="$ARCH"
         ARCH_SAFE="${ARCH_SAFE//\//_}"
-        ARCH_TAG="$IMAGE_REPO:${{ inputs.ref_name }}-${ARCH_SAFE}"
+        ARCH_TAG="$IMAGE_REPO:${REF_NAME}-${ARCH_SAFE}"
 
         docker commit --change "LABEL org.opencontainers.image.source=$SOURCE_REPO" "$WEBSERVER" "$ARCH_TAG"
         docker stop "$WEBSERVER"
@@ -123,9 +142,9 @@ runs:
       if: inputs.use_dockerhub != 'true' && inputs.repository_private == 'false'
       env:
         GH_TOKEN: ${{ github.token }}
+        OWNER: ${{ inputs.repository_owner }}
       run: |
         PACKAGE_NAME=$(echo "$IMAGE_REPO" | sed 's|ghcr.io/[^/]*/||')
-        OWNER="${{ inputs.repository_owner }}"
         OWNER_TYPE=$(gh api "/users/$OWNER" --jq '.type')
         if [ "$OWNER_TYPE" = "Organization" ]; then
           gh api -X PATCH "/orgs/$OWNER/packages/container/$PACKAGE_NAME" -f visibility=public || true

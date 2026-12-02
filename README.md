@@ -22,9 +22,9 @@ This project provides GitHub Actions and workflows for building, publishing, and
 
 This section applies to the reusable workflow at `.github/workflows/docker-publish.yml`.
 
-By default the workflow builds `linux/amd64` on `ubuntu-26.04` and `linux/arm64` on `ubuntu-26.04-arm`. Set `platforms` to a comma-separated list to change the targets. The first platform initializes the app; the others build in parallel and copy its initialized app root. After all requested platform images succeed, the workflow publishes one manifest containing exactly the requested platforms. Set `max_parallel` to limit the concurrent jobs in each remaining-architecture matrix.
+By default the workflow builds `linux/amd64` on `ubuntu-26.04` and `linux/arm64` on `ubuntu-26.04-arm`. Set `platforms`, or the `PLATFORMS` repository variable, to a comma-separated list to change the targets. The first platform initializes the app; the others then build in parallel and copy its initialized app root. Their preparation images stay on their respective runners and are not pushed to the registry. After all requested images succeed, the manifest is reconciled to contain exactly the requested platforms. Set `max_parallel` to limit the concurrent remaining-architecture jobs.
 
-The workflow caches each platform's files hash and immutable image digest, including platforms omitted from the current request, and retains the initialized first-platform image as an app-root source. Every requested platform is rebuilt if any requested image ID is missing or stale. If the hash is unchanged and every requested platform has a cached image ID, publishing is skipped. Set `reuse_cached_app_root: true` to use the saved initialized app root instead of running initialization again; if any requested image ID is missing or stale, every requested platform is still rebuilt using that saved app root. Push events always publish, including when a matching cache entry exists, and a successful push replaces the platform cache with fresh entries for the requested platforms.
+The workflow caches each platform's files hash and immutable image digest, including platforms omitted from the current request, and retains the initialized first-platform image as an app-root source. Every requested platform is rebuilt if any requested image ID is missing or stale. If the hash is unchanged and every requested platform has a cached image ID, the images are reused and the manifest is still reconciled. Set `reuse_cached_app_root: true` to use the saved initialized app root instead of running initialization again when the cached root is from the current commit; if any requested image ID is missing or stale, every requested platform is still rebuilt using that saved app root. Push events always rebuild the requested images, while preserving cache entries for omitted platforms.
 
 Set `image_tag` to override the primary image tag (for example, `php-8.5`), and `additional_tags` to a space- or newline-separated list of extra tags (for example, `latest`). Without `image_tag`, the primary tag is the branch or tag name, and `latest` is also published on the default branch. When `image_tag` is set, `latest` is published only if it is listed in `additional_tags`. Architecture images use an architecture-specific suffix; hash caches and digest artifacts are keyed by the primary tag. Image tags must follow Docker's 1-128 character tag syntax, including any suffixes.
 
@@ -32,7 +32,7 @@ To publish several images from one caller, call the workflow from a matrix job w
 
 The workflow selects native runners for `linux/amd64` and `linux/arm64`; other platforms use an x64 runner with emulation. The action uses `scripts/build-strategy.jq` and the actual `runner.arch` to detect emulation and attempts Docker Buildx Cloud when Docker Hub is used for a cross-architecture build.
 
-The workflow cancels the run on an unchanged hash only when a remaining platform needs emulation, so initialization can stop a slow emulated sibling. The default platforms are native, so runs with an unchanged hash finish normally without cancellation.
+Runs for the same image repository and primary tag cancel earlier in-progress runs.
 
 The reusable workflow chooses the target registry automatically:
 
@@ -57,7 +57,7 @@ Use this when you want to publish to Docker Hub:
 jobs:
   build-and-push:
     permissions:
-      actions: write  # Enables hash-cache cleanup and cancellation for emulated builds
+      actions: write  # Enables hash-cache cleanup
       contents: read
     uses: drupalforge/docker_publish_action/.github/workflows/docker-publish.yml@main
     with:
@@ -82,7 +82,7 @@ Use this when you want to publish to GHCR. This path is selected when Docker Hub
 jobs:
   build-and-push:
     permissions:
-      actions: write  # Enables hash-cache cleanup and cancellation for emulated builds
+      actions: write  # Enables hash-cache cleanup
       contents: read
       packages: write
     uses: drupalforge/docker_publish_action/.github/workflows/docker-publish.yml@main
@@ -98,7 +98,7 @@ jobs:
         }
 ```
 
-Keep this `permissions` block on the calling job whenever GHCR is a possible runtime outcome, including private repositories where Docker Hub credentials are present but the target Docker Hub repository does not already exist. The `actions: write` permission allows the workflow to delete old hash caches and, when an architecture uses emulation, cancel a run after a hash match. Without it, those operations cannot succeed, but their failure does not fail the workflow.
+Keep this `permissions` block on the calling job whenever GHCR is a possible runtime outcome, including private repositories where Docker Hub credentials are present but the target Docker Hub repository does not already exist. The `actions: write` permission allows the workflow to delete old hash caches.
 
 GHCR packages published from a workflow using `GITHUB_TOKEN` are automatically linked to the workflow repository. The platform action labels the pushed image with the source repository to support linking. A new package normally starts private, but a linked package can inherit the repository's access permissions unless the organization disables automatic inheritance. Check package settings and access before publishing sensitive images. Existing packages may need to be [connected to the repository manually](https://docs.github.com/en/packages/learn-github-packages/connecting-a-repository-to-a-package).
 
@@ -203,7 +203,7 @@ Builds a platform Docker image, runs post-build initialization, and outputs the 
 - `skip`: Skip manifest generation
 - `image`: Image digest for this platform
 
-The action sets `skip=true` only when every requested platform has the current files hash and a cached image digest. The reusable workflow rebuilds all requested platforms whenever an image is missing or stale. If the hash is unchanged and cached IDs exist for every requested platform, publishing is skipped regardless of whether the app root was initialized in the current run or loaded from the saved app-root image. Set `reuse_cached_app_root: true` on the reusable workflow to use that saved first-platform image's initialized app root instead of running initialization again; if any requested image is missing or stale, all requested platforms are rebuilt from that app root. Push events always publish, and the hash includes the commit SHA so a new commit always requires new images. If tags change without a new commit (for example, through repository variables or `workflow_dispatch` inputs), delete the cache entries whose keys start with `files-hash:<image repo>:<primary tag>:` before running the workflow. Delete them on the repository's Actions > Caches page or with `gh cache delete`. When `cancel_run_on_skip` is `true`, the action also attempts to cancel the current workflow run to stop sibling jobs in a matrix. Enable it only when a sibling builds on QEMU emulation and would otherwise run much longer; GitHub reports cancelled runs with a cancellation error annotation. For cancellation to succeed, the caller must grant `actions: write` permission to `GITHUB_TOKEN`. If that permission is missing, or if the runner does not provide the `gh` CLI, the action logs a warning and continues without failing the workflow.
+The action sets `skip=true` only when every requested platform has the current files hash and a cached image digest. The reusable workflow rebuilds all requested platforms whenever an image is missing or stale. If the hash is unchanged and cached IDs exist for every requested platform, the workflow reuses those images and reconciles the manifest. Set `reuse_cached_app_root: true` on the reusable workflow to use the saved first-platform image's initialized app root instead of running initialization again for the same commit; if any requested image is missing or stale, all requested platforms are rebuilt from that app root. Push events always publish, and the hash includes the commit SHA so a new commit always requires new images. If initialization inputs change without a new commit, delete the cache entries whose keys start with `files-hash:<image repo>:<primary tag>:` before running the workflow. Delete them on the repository's Actions > Caches page or with `gh cache delete`. When `cancel_run_on_skip` is `true`, the action also attempts to cancel the current workflow run to stop sibling jobs in a matrix. For cancellation to succeed, the caller must grant `actions: write` permission to `GITHUB_TOKEN`.
 
 ### Manifest Action (`manifest/action.yml`)
 
